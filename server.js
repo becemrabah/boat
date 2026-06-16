@@ -9,7 +9,6 @@ app.use(cors());
 app.use(express.json());
 
 // ================= FIREBASE INIT =================
-const serviceAccount = require("./serviceAccountKey.json");
 
 // IMPORTANT: safe initialization
 admin.initializeApp({

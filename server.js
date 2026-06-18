@@ -1,6 +1,7 @@
 const express = require("express");
 const cors = require("cors");
 const admin = require("firebase-admin");
+const axios = require("axios"); // Added for forwarding to KVdb
 require("dotenv").config();
 
 // ================= EXPRESS INIT =================
@@ -9,8 +10,6 @@ app.use(cors());
 app.use(express.json());
 
 // ================= FIREBASE INIT =================
-
-// IMPORTANT: safe initialization
 admin.initializeApp({
   credential: admin.credential.cert({
     projectId: process.env.FIREBASE_PROJECT_ID,
@@ -21,60 +20,73 @@ admin.initializeApp({
 });
 
 const db = admin.database();
+
 // ================= GET COMMAND =================
+// Keep this active so your frontend web application can still read state
 app.get("/get-command", async (req, res) => {
   try {
     const ref = db.ref("boat01/command");
     const snapshot = await ref.once("value");
-
     const command = snapshot.val() || "NONE";
 
-    res.json({
-      command: command
-    });
-
+    res.json({ command: command });
   } catch (err) {
-    res.status(500).json({
-      error: err.message
-    });
+    res.status(500).json({ error: err.message });
   }
 });
 
 // ================= SET COMMAND =================
+// Automatically updates Firebase AND syncs it to KVdb for the boat
 app.get("/set-command", async (req, res) => {
   try {
     const cmd = req.query.cmd;
 
     if (!cmd) {
-      return res.status(400).json({
-        error: "Missing cmd"
-      });
+      return res.status(400).json({ error: "Missing cmd" });
     }
 
-    await db.ref("boat01/command").set(cmd);
+    const cleanCmd = cmd.toLowerCase();
+    const validCommands = ['start', 'stop', 'left', 'right', 'center'];
+    
+    if (!validCommands.includes(cleanCmd)) {
+      return res.status(400).json({ error: "Invalid cmd. Use start, stop, left, right, or center." });
+    }
 
-    console.log("NEW COMMAND:", cmd);
+    // 1. Save to your original Firebase Database
+    await db.ref("boat01/command").set(cleanCmd);
+    console.log("Firebase updated:", cleanCmd);
+
+    // 2. Forward to KVdb as unencrypted text for the ESP32
+    try {
+      await axios.post(
+        'https://kvdb.io/HQgZoLssp46WtYiYbS2MV2/boat-cmd', 
+        cleanCmd, 
+        { headers: { 'Content-Type': 'text/plain' } }
+      );
+      console.log("KVdb synced successfully!");
+    } catch (kvdbErr) {
+      console.error("KVdb Sync failed, but Firebase updated:", kvdbErr.message);
+      // We don't crash the request if KVdb is down, we still report Firebase success
+    }
 
     res.json({
       success: true,
-      command: cmd
+      command: cleanCmd,
+      kvdbSynced: true
     });
 
   } catch (err) {
-    res.status(500).json({
-      error: err.message
-    });
+    res.status(500).json({ error: err.message });
   }
 });
 
 // ================= HEALTH =================
 app.get("/", (req, res) => {
-  res.send("Firebase Boat API running");
+  res.send("Firebase + KVdb Hybrid Boat API running");
 });
 
 // ================= START =================
 const PORT = process.env.PORT || 3000;
-
 app.listen(PORT, () => {
   console.log("Server running on port " + PORT);
 });

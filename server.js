@@ -23,13 +23,31 @@ const db = admin.database();
 
 // ================= GET COMMAND =================
 // Keep this active so your frontend web application can still read state
-app.get("/get-command", async (req, res) => {
+app.get("/set-command", async (req, res) => {
   try {
-    const ref = db.ref("boat01/command");
-    const snapshot = await ref.once("value");
-    const command = snapshot.val() || "NONE";
+    const cmd = req.query.cmd;
+    if (!cmd) return res.status(400).json({ error: "Missing cmd" });
 
-    res.json({ command: command });
+    const cleanCmd = cmd.toLowerCase();
+    
+    // Map text commands to simple numbers for ThingSpeak
+    const commandMap = { 'stop': 0, 'start': 1, 'left': 2, 'right': 3, 'center': 4 };
+    
+    if (commandMap[cleanCmd] === undefined) {
+      return res.status(400).json({ error: "Invalid cmd." });
+    }
+
+    const numericCmd = commandMap[cleanCmd];
+
+    // 1. Keep your original Firebase update alive
+    await db.ref("boat01/command").set(cleanCmd);
+
+    // 2. Push to open ThingSpeak Field 1
+    // REPLACE YOUR_WRITE_API_KEY WITH YOUR ACTUAL THINGSPEAK KEY
+    const tsKey = "HAM1HHCXTZ8S4Q3K"; 
+    await axios.get(`https://api.thingspeak.com/update?api_key=${tsKey}&field1=${numericCmd}`);
+
+    res.json({ success: true, command: cleanCmd, numericVal: numericCmd });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
